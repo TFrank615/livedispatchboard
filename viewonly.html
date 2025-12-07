@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live Dispatch Board</title>
+    <style>
+        :root {
+            --bg: #121212;
+            --card: #1e1e1e;
+            --header: #2c2c2c;
+            --text: #ffffff;
+            --accent: #d32f2f;
+            /* Status Colors */
+            --st-available: #00c853;
+            --st-enroute: #ffab00;
+            --st-scene: #d50000;
+            --st-quarters: #2962ff;
+        }
+
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            margin: 0;
+            padding: 20px;
+            overflow: hidden; /* Use flex container */
+            height: 100vh;
+            box-sizing: border-box;
+        }
+
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 4px solid var(--accent);
+            padding-bottom: 15px;
+            margin-bottom: 20px;
+            height: 60px;
+        }
+
+        h1 { font-size: 2rem; margin: 0; letter-spacing: 2px; text-transform: uppercase; }
+        #clock { font-size: 2rem; font-family: monospace; color: #aaa; }
+
+        /* Main Grid Layout */
+        .main-grid {
+            display: grid;
+            grid-template-columns: 2fr 1fr; /* 2/3 Logs, 1/3 Status */
+            gap: 20px;
+            height: calc(100vh - 120px);
+        }
+
+        /* Call Log Section */
+        .call-section {
+            background: var(--card);
+            border-radius: 8px;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+        
+        .section-title {
+            background: var(--header);
+            padding: 15px;
+            font-weight: bold;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            font-size: 1.1rem;
+            color: #ccc;
+        }
+
+        .table-wrapper {
+            overflow-y: auto;
+            flex-grow: 1;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        th {
+            background: #252525;
+            text-align: left;
+            padding: 15px;
+            font-size: 1rem;
+            color: #888;
+            position: sticky;
+            top: 0;
+        }
+
+        td {
+            padding: 15px;
+            border-bottom: 1px solid #333;
+            font-size: 1.2rem;
+        }
+
+        tr:first-child td {
+            background-color: rgba(211, 47, 47, 0.1);
+            font-weight: bold;
+        }
+
+        /* Unit Status Section */
+        .status-section {
+            background: var(--bg); /* Transparent background for cards */
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            overflow-y: auto;
+        }
+
+        .unit-card {
+            background: var(--card);
+            padding: 20px;
+            border-radius: 8px;
+            border-left: 10px solid #555;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            transition: transform 0.2s;
+        }
+
+        .unit-name {
+            font-size: 1.5rem;
+            font-weight: bold;
+        }
+        
+        .unit-status {
+            font-size: 1.2rem;
+            text-transform: uppercase;
+            font-weight: 600;
+        }
+        
+        .unit-time {
+            font-size: 0.8rem;
+            color: #888;
+            margin-top: 5px;
+        }
+
+        /* Status Colors */
+        .status-available { border-left-color: var(--st-available); }
+        .status-available .unit-status { color: var(--st-available); }
+        
+        .status-enroute { border-left-color: var(--st-enroute); }
+        .status-enroute .unit-status { color: var(--st-enroute); }
+        
+        .status-on-scene { border-left-color: var(--st-scene); }
+        .status-on-scene .unit-status { color: var(--st-scene); }
+        
+        .status-quarters { border-left-color: var(--st-quarters); }
+        .status-quarters .unit-status { color: var(--st-quarters); }
+
+        /* Badges */
+        .badge { padding: 6px 12px; border-radius: 4px; font-weight: bold; color: white; display: inline-block; font-size: 0.9rem;}
+        .badge-fire { background: #d32f2f; }
+        .badge-medical { background: #00897b; }
+        .badge-traffic { background: #fb8c00; }
+        .badge-other { background: #616161; }
+        
+        .transcript { font-size: 0.9rem; color: #888; font-style: italic; display: block; margin-top: 5px; }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>Live Dispatch</h1>
+        <div id="clock">--:--:--</div>
+    </header>
+
+    <div class="main-grid">
+        <!-- LEFT: Call History -->
+        <div class="call-section">
+            <div class="section-title">Recent Dispatch Log</div>
+            <div class="table-wrapper">
+                <table id="call-table">
+                    <thead>
+                        <tr>
+                            <th width="15%">Time</th>
+                            <th width="15%">Unit</th>
+                            <th width="20%">Type</th>
+                            <th width="50%">Details</th>
+                        </tr>
+                    </thead>
+                    <tbody id="call-body"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- RIGHT: Unit Status -->
+        <div class="status-section" id="unit-container">
+            <!-- Cards injected here -->
+            <div style="color: #666; text-align: center; margin-top: 20px;">Waiting for unit updates...</div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+        import { getFirestore, collection, query, orderBy, limit, onSnapshot } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+        // CONFIG
+        const firebaseConfig = {
+            apiKey: "AIzaSyD4mseNIzFIaSNRxXisdIkMuqr_jZVjxUk",
+            authDomain: "dispatch-board-9059e.firebaseapp.com",
+            projectId: "dispatch-board-9059e",
+            storageBucket: "dispatch-board-9059e.firebasestorage.app",
+            messagingSenderId: "660762609084",
+            appId: "1:660762609084:web:4249e57518244a5f3f57b9"
+        };
+        
+        const APP_ID = 'dispatch-live-board';
+        const CALLS_COL = `artifacts/${APP_ID}/public/data/calls`;
+        const UNITS_COL = `artifacts/${APP_ID}/public/data/units`;
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        // Clock
+        setInterval(() => {
+            document.getElementById('clock').innerText = new Date().toLocaleTimeString();
+        }, 1000);
+
+        // Auth & Listen
+        signInAnonymously(auth).then(() => {
+            listenForCalls();
+            listenForUnits();
+        });
+
+        // 1. Listen for Calls (Left Side)
+        function listenForCalls() {
+            const q = query(collection(db, CALLS_COL), orderBy('timestamp', 'desc'), limit(25));
+            onSnapshot(q, (snapshot) => {
+                const tbody = document.getElementById('call-body');
+                tbody.innerHTML = '';
+                snapshot.forEach(doc => {
+                    const data = doc.data();
+                    const date = data.timestamp ? data.timestamp.toDate().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : '--:--';
+                    
+                    const row = document.createElement('tr');
+                    row.innerHTML = `
+                        <td>${date}</td>
+                        <td style="color: #64b5f6; font-weight: bold;">${data.dept}</td>
+                        <td><span class="badge ${getBadgeClass(data.category)}">${data.type}</span></td>
+                        <td>
+                            <div>${data.location}</div>
+                            <span class="transcript">"${data.transcript}"</span>
+                        </td>
+                    `;
+                    tbody.appendChild(row);
+                });
+            });
+        }
+
+        // 2. Listen for Unit Status (Right Side)
+        function listenForUnits() {
+            // No limit/order needed, just get all unit docs
+            const q = collection(db, UNITS_COL);
+            onSnapshot(q, (snapshot) => {
+                const container = document.getElementById('unit-container');
+                container.innerHTML = ''; // Clear and rebuild
+                
+                // Convert to array to sort by name
+                const units = [];
+                snapshot.forEach(doc => units.push(doc.data()));
+                units.sort((a, b) => a.name.localeCompare(b.name));
+
+                if (units.length === 0) {
+                     container.innerHTML = '<div style="color: #666; text-align: center;">No units active</div>';
+                     return;
+                }
+
+                units.forEach(u => {
+                    const statusClass = getStatusClass(u.status);
+                    const time = u.lastUpdate ? u.lastUpdate.toDate().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : '';
+                    
+                    const card = document.createElement('div');
+                    card.className = `unit-card ${statusClass}`;
+                    card.innerHTML = `
+                        <div>
+                            <div class="unit-name">${u.name}</div>
+                            <div class="unit-time">Updated: ${time}</div>
+                        </div>
+                        <div class="unit-status">${u.status}</div>
+                    `;
+                    container.appendChild(card);
+                });
+            });
+        }
+
+        function getBadgeClass(cat) {
+            if(cat === 'fire') return 'badge-fire';
+            if(cat === 'medical') return 'badge-medical';
+            if(cat === 'traffic') return 'badge-traffic';
+            return 'badge-other';
+        }
+
+        function getStatusClass(status) {
+            const s = status.toLowerCase();
+            if (s.includes('available') || s.includes('service') || s.includes('clear')) return 'status-available';
+            if (s.includes('route') || s.includes('responding')) return 'status-enroute';
+            if (s.includes('scene') || s.includes('arrived')) return 'status-on-scene';
+            if (s.includes('quarters') || s.includes('station')) return 'status-quarters';
+            return '';
+        }
+    </script>
+</body>
+</html>
